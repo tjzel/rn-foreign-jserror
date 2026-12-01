@@ -1,7 +1,7 @@
 #include "ForeignErrorBindingsInstaller.h"
 
+#include <ForeignErrorLog.h>
 #include <StartupVariant.h>
-#include <android/log.h>
 #include <hermes/hermes.h>
 
 namespace facebook::react {
@@ -33,15 +33,20 @@ ForeignErrorBindingsInstaller::getBindingsInstallFunc() {
   if (!secondRuntime_) {
     secondRuntime_ = facebook::hermes::makeHermesRuntime();
   }
-  return [secondRuntime = secondRuntime_](jsi::Runtime &) {
-    __android_log_print(
-        ANDROID_LOG_INFO,
-        "ReproducerApp",
-        "running variant G in the bindings installer");
-    secondRuntime->evaluateJavaScript(
-        std::make_shared<jsi::StringBuffer>(
-            "throw new Error('thrown on the second runtime');"),
-        "second-runtime.js");
+  return [secondRuntime = secondRuntime_](jsi::Runtime &rnRuntime) {
+    reproLog(
+        "G: bindings installer running on rnRuntime=%p",
+        static_cast<void *>(&rnRuntime));
+    try {
+      secondRuntime->evaluateJavaScript(
+          std::make_shared<jsi::StringBuffer>(
+              "throw new Error('thrown on the second runtime');"),
+          "second-runtime.js");
+    } catch (const jsi::JSError &error) {
+      logForeignThrow("G", rnRuntime, *secondRuntime, error);
+      reproLog("G: rethrowing the jsi::JSError of the second runtime");
+      throw;
+    }
   };
 }
 

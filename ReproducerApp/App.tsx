@@ -2,19 +2,45 @@ import { useEffect } from 'react';
 import { Button, Linking, View, StyleSheet, Text } from 'react-native';
 import NativeForeignError from './specs/NativeForeignError';
 
+const log = (message: string) => NativeForeignError.log(message);
+
+function callGlobalThrower(destroyRuntime: boolean, variant: string) {
+  NativeForeignError.installGlobalThrower(destroyRuntime, variant);
+  log(variant + ': calling global.__throwForeign()');
+  (globalThis as unknown as { __throwForeign: () => void }).__throwForeign();
+  log(variant + ': global.__throwForeign() returned');
+}
+
 const variants: Record<string, () => void> = {
-  A: () => NativeForeignError.throwFromSecondRuntimeInScheduledTask(),
-  B: () => NativeForeignError.throwFromSecondRuntimeInMethod(),
-  C: () => NativeForeignError.throwFromDestroyedRuntimeInScheduledTask(),
-  D: () => NativeForeignError.throwConvertedInScheduledTask(),
+  A: () => {
+    log('A: calling throwFromSecondRuntimeInScheduledTask()');
+    NativeForeignError.throwFromSecondRuntimeInScheduledTask();
+  },
+  B: () => {
+    log('B: calling throwFromSecondRuntimeInMethod()');
+    NativeForeignError.throwFromSecondRuntimeInMethod();
+    log('B: throwFromSecondRuntimeInMethod() returned');
+  },
+  C: () => {
+    log('C: calling throwFromDestroyedRuntimeInScheduledTask()');
+    NativeForeignError.throwFromDestroyedRuntimeInScheduledTask();
+  },
+  D: () => {
+    log('D: calling throwConvertedInScheduledTask()');
+    NativeForeignError.throwConvertedInScheduledTask();
+  },
   E: () => {
+    log('E: calling throwConvertedInMethod()');
     try {
       NativeForeignError.throwConvertedInMethod();
     } catch (e) {
-      console.log('caught in JS: ' + String(e));
+      log('E: caught in JS: ' + String(e));
     }
   },
+  I: () => callGlobalThrower(false, 'I'),
+  I2: () => callGlobalThrower(true, 'I2'),
   Baseline: () => {
+    log('Baseline: scheduling a throw on the React Native runtime');
     setTimeout(() => {
       throw new Error('thrown on the React Native runtime');
     }, 0);
@@ -54,6 +80,14 @@ function App() {
       <Button
         title="E: like B, error converted to the React Native runtime"
         onPress={variants.E}
+      />
+      <Button
+        title="I: throw in a host function installed on global"
+        onPress={variants.I}
+      />
+      <Button
+        title="I2: like I, the second runtime is destroyed during unwinding"
+        onPress={variants.I2}
       />
       <Button
         title="Baseline: throw on the React Native runtime"
