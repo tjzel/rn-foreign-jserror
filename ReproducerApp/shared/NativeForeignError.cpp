@@ -1,4 +1,5 @@
 #include "NativeForeignError.h"
+#include "StartupVariant.h"
 
 #include <hermes/hermes.h>
 
@@ -57,6 +58,10 @@ void NativeForeignError::throwConvertedInScheduledTask(jsi::Runtime &) {
 
 void NativeForeignError::throwConvertedInMethod(jsi::Runtime &rnRuntime) {
   throwOnSecondRuntimeConverted(rnRuntime, *secondRuntime_);
+}
+
+std::string NativeForeignError::getStartupVariant(jsi::Runtime &) {
+  return facebook::react::getStartupVariant();
 }
 
 } // namespace facebook::react

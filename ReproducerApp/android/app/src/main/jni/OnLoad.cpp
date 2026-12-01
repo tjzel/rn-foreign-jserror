@@ -33,6 +33,7 @@
 #include <autolinking.h>
 #include <fbjni/fbjni.h>
 #include <NativeForeignError.h>
+#include "ForeignErrorBindingsInstaller.h"
 #include <react/renderer/componentregistry/ComponentDescriptorProviderRegistry.h>
 
 #ifdef REACT_NATIVE_APP_CODEGEN_HEADER
@@ -127,5 +128,6 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     facebook::react::DefaultComponentsRegistry::
         registerComponentDescriptorsFromEntryPoint =
             &facebook::react::registerComponents;
+    facebook::react::ForeignErrorBindingsInstaller::registerNatives();
   });
 }

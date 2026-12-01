@@ -1,5 +1,6 @@
 package com.reproducerapp
 
+import android.os.Bundle
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
@@ -12,6 +13,13 @@ class MainActivity : ReactActivity() {
    * rendering of the component.
    */
   override fun getMainComponentName(): String = "ReproducerApp"
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    val data = intent?.data
+    val variant = if (data?.host == "startup") data.lastPathSegment.orEmpty() else ""
+    ForeignErrorBindingsInstaller.setStartupVariant(variant)
+    super.onCreate(savedInstanceState)
+  }
 
   /**
    * Returns the instance of the [ReactActivityDelegate]. We use [DefaultReactActivityDelegate]

@@ -3,6 +3,7 @@
 #include <AppSpecsJSI.h>
 
 #include <memory>
+#include <string>
 
 namespace facebook::react {
 
@@ -15,6 +16,7 @@ class NativeForeignError : public NativeForeignErrorCxxSpec<NativeForeignError> 
   void throwFromDestroyedRuntimeInScheduledTask(jsi::Runtime &rt);
   void throwConvertedInScheduledTask(jsi::Runtime &rt);
   void throwConvertedInMethod(jsi::Runtime &rt);
+  std::string getStartupVariant(jsi::Runtime &rt);
 
  private:
   std::shared_ptr<jsi::Runtime> secondRuntime_;

@@ -1,0 +1,155 @@
+From 6123612ccb15108064809510b583d1a1ef70bbbe Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Tomasz=20=C5=BBelawski?= <tzelawski@gmail.com>
+Date: Tue, 1 Dec 2026 18:16:16 +0100
+Subject: [PATCH] Fix crash when a native task throws a jsi::JSError of another
+ runtime
+
+A native callback that the RuntimeScheduler runs on the JS thread can let a
+jsi::JSError of another jsi::Runtime escape. The error handlers then pass its
+value, which belongs to that other runtime, to ErrorUtils on the React Native
+runtime, and Hermes crashes.
+
+Task::execute now rethrows a jsi::JSError that escapes a raw callback as a new
+Error created on the React Native runtime, with the message and stack of the
+original error. jsi::JSError keeps both as std::string, so reading them does
+not touch the other runtime.
+---
+ .../react/renderer/runtimescheduler/Task.cpp  | 16 +++++++-
+ .../tests/RuntimeSchedulerTest.cpp            | 40 +++++++++++++++++++
+ .../runtimescheduler/tests/StubErrorUtils.h   | 19 +++++++++
+ 3 files changed, 74 insertions(+), 1 deletion(-)
+
+diff --git a/ReactCommon/react/renderer/runtimescheduler/Task.cpp b/ReactCommon/react/renderer/runtimescheduler/Task.cpp
+index fced88b..9646bcb 100644
+--- a/ReactCommon/react/renderer/runtimescheduler/Task.cpp
++++ b/ReactCommon/react/renderer/runtimescheduler/Task.cpp
+@@ -17,6 +17,16 @@ inline uint64_t getNextId() noexcept {
+   return nextId++;
+ }
+ 
++jsi::JSError recreateJSErrorInRuntime(
++    jsi::Runtime& runtime,
++    const jsi::JSError& error) {
++  auto errorObject =
++      jsi::JSError(runtime, error.getMessage()).value().getObject(runtime);
++  errorObject.setProperty(runtime, "stack", error.getStack());
++  return {
++      jsi::Value(std::move(errorObject)), error.getMessage(), error.getStack()};
++}
++
+ } // namespace
+ 
+ Task::Task(
+@@ -57,7 +67,11 @@ jsi::Value Task::execute(jsi::Runtime& runtime, bool didUserCallbackTimeout) {
+                  .call(runtime, {didUserCallbackTimeout});
+   } else {
+     // Calling a raw callback
+-    std::get<RawCallback>(originalCallback)(runtime);
++    try {
++      std::get<RawCallback>(originalCallback)(runtime);
++    } catch (const jsi::JSError& error) {
++      throw recreateJSErrorInRuntime(runtime, error);
++    }
+   }
+ 
+   return result;
+diff --git a/ReactCommon/react/renderer/runtimescheduler/tests/RuntimeSchedulerTest.cpp b/ReactCommon/react/renderer/runtimescheduler/tests/RuntimeSchedulerTest.cpp
+index 5d1d349..5325f67 100644
+--- a/ReactCommon/react/renderer/runtimescheduler/tests/RuntimeSchedulerTest.cpp
++++ b/ReactCommon/react/renderer/runtimescheduler/tests/RuntimeSchedulerTest.cpp
+@@ -908,6 +908,46 @@ TEST_P(RuntimeSchedulerTest, handlingError) {
+   EXPECT_EQ(stubErrorUtils_->getReportFatalCallCount(), 1);
+ }
+ 
++TEST_P(RuntimeSchedulerTest, handlingErrorOfAnotherRuntimeInRawCallback) {
++  auto anotherRuntime = facebook::hermes::makeHermesRuntime();
++  bool didRunTask = false;
++
++  runtimeScheduler_->scheduleTask(
++      SchedulerPriority::NormalPriority, [&](jsi::Runtime& /*unused*/) {
++        didRunTask = true;
++        anotherRuntime->evaluateJavaScript(
++            std::make_shared<jsi::StringBuffer>(
++                "throw new Error('Error of another runtime');"),
++            "anotherRuntime.js");
++      });
++
++  stubQueue_->tick();
++
++  EXPECT_TRUE(didRunTask);
++  EXPECT_EQ(stubQueue_->size(), 0);
++  EXPECT_EQ(stubErrorUtils_->getReportFatalCallCount(), 1);
++  EXPECT_EQ(
++      stubErrorUtils_->getLastReportedErrorMessage(),
++      "Error of another runtime");
++}
++
++TEST_P(RuntimeSchedulerTest, handlingErrorInRawCallback) {
++  bool didRunTask = false;
++
++  runtimeScheduler_->scheduleTask(
++      SchedulerPriority::NormalPriority, [&](jsi::Runtime& runtime) {
++        didRunTask = true;
++        throw jsi::JSError(runtime, "Test error");
++      });
++
++  stubQueue_->tick();
++
++  EXPECT_TRUE(didRunTask);
++  EXPECT_EQ(stubQueue_->size(), 0);
++  EXPECT_EQ(stubErrorUtils_->getReportFatalCallCount(), 1);
++  EXPECT_EQ(stubErrorUtils_->getLastReportedErrorMessage(), "Test error");
++}
++
+ TEST_P(RuntimeSchedulerTest, clearsQueuesOnError) {
+   // Only for event loop
+   if (!GetParam()) {
+diff --git a/ReactCommon/react/renderer/runtimescheduler/tests/StubErrorUtils.h b/ReactCommon/react/renderer/runtimescheduler/tests/StubErrorUtils.h
+index 4d82dc1..364e13e 100644
+--- a/ReactCommon/react/renderer/runtimescheduler/tests/StubErrorUtils.h
++++ b/ReactCommon/react/renderer/runtimescheduler/tests/StubErrorUtils.h
+@@ -10,6 +10,8 @@
+ #include <glog/logging.h>
+ #include <jsi/jsi.h>
+ 
++#include <string>
++
+ namespace facebook::react {
+ 
+ /*
+@@ -48,6 +50,7 @@ class StubErrorUtils : public jsi::HostObject {
+           [this](
+               jsi::Runtime &runtime, const jsi::Value &, const jsi::Value *arguments, size_t) noexcept -> jsi::Value {
+             reportFatalCallCount_++;
++            lastReportedErrorMessage_ = getErrorMessage(runtime, arguments[0]);
+             return jsi::Value::undefined();
+           });
+     }
+@@ -60,8 +63,24 @@ class StubErrorUtils : public jsi::HostObject {
+     return reportFatalCallCount_;
+   }
+ 
++  const std::string &getLastReportedErrorMessage() const
++  {
++    return lastReportedErrorMessage_;
++  }
++
+  private:
++  static std::string getErrorMessage(jsi::Runtime &runtime, const jsi::Value &error)
++  {
++    if (!error.isObject() ||
++        !error.getObject(runtime).instanceOf(runtime, runtime.global().getPropertyAsFunction(runtime, "Error"))) {
++      return "";
++    }
++    auto message = error.getObject(runtime).getProperty(runtime, "message");
++    return message.isString() ? message.getString(runtime).utf8(runtime) : "";
++  }
++
+   int reportFatalCallCount_;
++  std::string lastReportedErrorMessage_;
+ };
+ 
+ } // namespace facebook::react
+-- 
+2.54.0 (Apple Git-157)
+

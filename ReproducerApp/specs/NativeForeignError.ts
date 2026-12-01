@@ -7,6 +7,7 @@ export interface Spec extends TurboModule {
   throwFromDestroyedRuntimeInScheduledTask(): void;
   throwConvertedInScheduledTask(): void;
   throwConvertedInMethod(): void;
+  getStartupVariant(): string;
 }
 
 export default TurboModuleRegistry.getEnforcing<Spec>('NativeForeignError');
